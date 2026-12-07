@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Pengujian API Perpustakaan</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 12px; }
+  button { padding: 8px 18px; font-size: 15px; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; margin-top: 16px; font-size: 14px; }
+  th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #1f2a5c; color: #fff; }
+  .ok { color: #0a7d2c; font-weight: bold; }
+  .gagal { color: #c0211f; font-weight: bold; }
+  code { font-size: 12px; word-break: break-all; }
+  #ringkasan { margin-top: 12px; font-size: 16px; }
+</style>
+</head>
+<body>
+<h2>Pengujian REST API Perpustakaan</h2>
+<p>
+  Base URL: <input id="base" size="38" value=""> &nbsp;
+  API key: <input id="key" size="10" value="abc123">
+</p>
+<button id="jalan">Jalankan semua pengujian</button>
+<div id="ringkasan"></div>
+<table>
+  <thead><tr><th>#</th><th>Pengujian</th><th>Request</th><th>Harapan</th><th>Hasil</th><th>Status</th><th>Respons</th></tr></thead>
+  <tbody id="isi"></tbody>
+</table>
+
+<script>
+// Halaman ini harus berada satu folder dengan buku.php (satu origin)
+document.getElementById('base').value = location.href.replace(/[^/]*$/, '');
+
+const baru = {};   // menyimpan id hasil POST untuk dipakai PUT/DELETE
+let no = 0, lulus = 0, total = 0;
+
+async function tes(nama, metode, path, {body, key = true, harap = 200, cek, simpan} = {}) {
+  const base = document.getElementById('base').value;
+  const opsi = { method: metode, headers: {} };
+  if (key) opsi.headers['X-API-Key'] = document.getElementById('key').value;
+  if (body !== undefined) {
+    opsi.headers['Content-Type'] = 'application/json';
+    opsi.body = JSON.stringify(body);
+  }
+  let status = 0, teks = '', json = null;
+  try {
+    const r = await fetch(base + path, opsi);
+    status = r.status;
+    teks = await r.text();
+    try { json = JSON.parse(teks); } catch (e) {}
+  } catch (e) {
+    teks = 'Gagal terhubung: ' + e.message;
+  }
+  if (simpan && json && json.id) baru[simpan] = json.id;
+
+  let ok = status === harap;
+  if (ok && cek) ok = !!cek(json);
+  total++; if (ok) lulus++;
+
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${++no}</td><td>${nama}</td><td>${metode} ${path}</td><td>${harap}</td>
+    <td>${status || '-'}</td><td class="${ok ? 'ok' : 'gagal'}">${ok ? 'LULUS' : 'GAGAL'}</td>
+    <td><code></code></td>`;
+  tr.querySelector('code').textContent = teks.slice(0, 220);
+  document.getElementById('isi').appendChild(tr);
+}
+
+document.getElementById('jalan').onclick = async () => {
+  document.getElementById('isi').innerHTML = '';
+  no = 0; lulus = 0; total = 0;
+  const unik = Date.now();
+
+  // --- Autentikasi ---
+  await tes('Tanpa API key ditolak', 'GET', 'buku.php', {key: false, harap: 401});
+
+  // --- Buku ---
+  await tes('Daftar buku', 'GET', 'buku.php', {cek: j => Array.isArray(j) && j.length > 0});
+  await tes('Detail buku id=1', 'GET', 'buku.php?id=1', {cek: j => j.id == 1});
+  await tes('Buku tidak ada', 'GET', 'buku.php?id=999999', {harap: 404});
+  await tes('Tambah buku', 'POST', 'buku.php',
+    {body: {judul: 'Buku Uji ' + unik, penulis: 'Penguji', tahun: 2024}, harap: 201, simpan: 'buku'});
+  await tes('Tambah buku tanpa judul', 'POST', 'buku.php', {body: {penulis: 'Tanpa Judul'}, harap: 400});
+  await tes('Ubah buku', 'PUT', 'buku.php?id=' + baru.buku, {body: {tahun: 2025}});
+  await tes('Cek hasil ubah', 'GET', 'buku.php?id=' + baru.buku, {cek: j => String(j.tahun) === '2025'});
+  await tes('Ubah buku tidak ada', 'PUT', 'buku.php?id=999999', {body: {tahun: 2025}, harap: 404});
+
+  // --- Anggota ---
+  await tes('Daftar anggota', 'GET', 'anggota.php', {cek: j => Array.isArray(j)});
+  await tes('Tambah anggota', 'POST', 'anggota.php',
+    {body: {nama: 'Anggota Uji', email: `uji${unik}@mail.com`}, harap: 201, simpan: 'anggota'});
+  await tes('Email dobel ditolak', 'POST', 'anggota.php',
+    {body: {nama: 'Dobel', email: `uji${unik}@mail.com`}, harap: 400});
+  await tes('Ubah anggota', 'PUT', 'anggota.php?id=' + baru.anggota, {body: {nama: 'Anggota Diubah'}});
+
+  // --- Peminjaman ---
+  await tes('Tambah peminjaman', 'POST', 'peminjaman.php',
+    {body: {buku_id: baru.buku, anggota_id: baru.anggota, tgl_pinjam: '2026-12-07'}, harap: 201, simpan: 'pinjam'});
+  await tes('Peminjaman dengan buku tidak valid', 'POST', 'peminjaman.php',
+    {body: {buku_id: 999999, anggota_id: baru.anggota, tgl_pinjam: '2026-12-07'}, harap: 400});
+  await tes('Detail peminjaman (JOIN)', 'GET', 'peminjaman.php?id=' + baru.pinjam, {cek: j => j.judul && j.peminjam});
+  await tes('Riwayat peminjaman anggota', 'GET', 'peminjaman.php?anggota_id=' + baru.anggota,
+    {cek: j => Array.isArray(j) && j.length === 1});
+  await tes('Riwayat anggota tanpa peminjaman', 'GET', 'peminjaman.php?anggota_id=999999', {harap: 404});
+
+  // --- Hapus (urutan: anak dulu baru induk, karena foreign key) ---
+  await tes('Hapus peminjaman', 'DELETE', 'peminjaman.php?id=' + baru.pinjam);
+  await tes('Hapus buku', 'DELETE', 'buku.php?id=' + baru.buku);
+  await tes('Hapus anggota', 'DELETE', 'anggota.php?id=' + baru.anggota);
+  await tes('Hapus data yang sudah tidak ada', 'DELETE', 'buku.php?id=' + baru.buku, {harap: 404});
+
+  const r = document.getElementById('ringkasan');
+  r.innerHTML = `Hasil: <span class="${lulus === total ? 'ok' : 'gagal'}">${lulus} dari ${total} pengujian lulus</span>`;
+};
+</script>
+</body>
+</html>
